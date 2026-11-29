@@ -1,0 +1,338 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>우리집 거실</title>
+<style>
+html,body{margin:0;background:#000;overflow:hidden}
+canvas{display:block}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.3) 100%)}
+</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body><div id="vig"></div>
+<script type="module">
+import * as THREE from 'three';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---- rules: fixed seed, all units in meters ----
+let seed = 9426;
+const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const R = (a, b) => a + (b - a) * rnd();
+const Q = new URLSearchParams(location.search);
+const LIVE = Q.has('live');               // ?live : real-time interactive mode (GPU)
+const W = LIVE ? innerWidth : +(Q.get('w') || 1280), H_ = LIVE ? innerHeight : +(Q.get('h') || 720);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H_);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.18;
+document.body.appendChild(renderer.domElement);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe8eef4);
+const camera = new THREE.PerspectiveCamera(58, W / H_, 0.05, 60);
+
+const TL = new THREE.TextureLoader();
+const tex = async (path, rep, srgb = false) => { const t = await TL.loadAsync(path); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...rep); t.anisotropy = maxAniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+const hdr = await new RGBELoader().loadAsync('assets/hdri/studio_garden.hdr');
+hdr.mapping = THREE.EquirectangularReflectionMapping; scene.environment = hdr; scene.environmentIntensity = 0.12;
+
+function canvasTex(w, h, draw, rep, srgb = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso;
+  if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...rep); } return t;
+}
+const fabricN = (rep) => tex('assets/tex/poly_wool_herringbone/nor.jpg', rep);
+const plasterN = (rep) => tex('assets/tex/white_plaster_02/nor.jpg', rep);
+const std = (o) => new THREE.MeshStandardMaterial(o);
+
+// ---------- dimensions (m) ----------
+const X0 = -2.2, X1 = 2.2, ZW = -3.6, ZK = 4.6, H = 2.3, TRAY = 0.12;
+
+// ---------- textures ----------
+const floorTex = canvasTex(1024, 1024, (g, w, h) => { // 0.8 m polished porcelain tiles, 2x2 per texture
+  g.fillStyle = '#f4f3f0'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(${rnd() < .5 ? 255 : 190},${rnd() < .5 ? 255 : 190},185,${R(0.01, 0.035)})`; g.beginPath(); g.arc(R(0, w), R(0, h), R(4, 40), 0, 7); g.fill(); }
+  g.strokeStyle = 'rgba(150,148,142,0.55)'; g.lineWidth = 2.5;
+  for (const p of [0, 512]) { g.beginPath(); g.moveTo(p + 1, 0); g.lineTo(p + 1, h); g.stroke(); g.beginPath(); g.moveTo(0, p + 1); g.lineTo(w, p + 1); g.stroke(); }
+}, [7.4 / 1.6, 8.2 / 1.6]);
+const tvWallTex = canvasTex(1024, 1024, (g, w, h) => { // beige 1.2 x 0.6 m wall tiles, stacked
+  g.fillStyle = '#d6cbbb'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(${rnd() < .5 ? 255 : 120},${rnd() < .5 ? 245 : 110},${rnd() < .5 ? 230 : 95},${R(0.01, 0.03)})`; g.beginPath(); g.arc(R(0, w), R(0, h), R(3, 30), 0, 7); g.fill(); }
+  g.strokeStyle = 'rgba(120,108,92,0.5)'; g.lineWidth = 2;
+  for (const y of [1, 513]) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  g.beginPath(); g.moveTo(1, 0); g.lineTo(1, h); g.stroke();
+}, [4.5 / 1.2, 2.3 / 1.2]);
+const splashTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#3d4144'; g.fillRect(0, 0, w, h); g.strokeStyle = '#6a6d70'; g.lineWidth = 3;
+  for (const y of [1, 257]) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  for (const [x, y0] of [[1, 0], [257, 256]]) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + 256); g.stroke(); }
+}, [5, 1.5]);
+const woodTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#6f4a30'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 260; i++) { g.strokeStyle = `rgba(${R(30, 70) | 0},${R(18, 40) | 0},${R(8, 20) | 0},${R(0.08, 0.3)})`; g.lineWidth = R(0.5, 2.5); const x = R(0, w); g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + R(-8, 8), h * .3, x + R(-8, 8), h * .6, x + R(-6, 6), h); g.stroke(); }
+}, [1, 1]);
+// sheer curtain: daylight glow baked as emissive (window + frames + balcony railing + fold shading)
+const CURT_W = X1 - X0 - 0.06, CURT_H = H - 0.02, FOLD_K = 56;
+const curtainTex = canvasTex(2048, 1024, (g, w, h) => {
+  const mx = x => (x + CURT_W / 2) / CURT_W * w, my = y => (1 - y / CURT_H) * h;
+  g.fillStyle = '#8d9093'; g.fillRect(0, 0, w, h);
+  g.filter = 'blur(10px)'; g.fillStyle = '#ffffff'; g.fillRect(mx(-1.75), my(2.16), mx(1.75) - mx(-1.75), my(0.06) - my(2.16)); g.filter = 'blur(5px)';
+  g.fillStyle = 'rgba(150,160,170,0.75)'; // sliding-door frames
+  for (const x of [-1.75, -0.02, 1.71]) g.fillRect(mx(x), my(2.16), mx(x + 0.07) - mx(x), my(0.06) - my(2.16));
+  g.fillStyle = 'rgba(120,140,155,0.35)'; // balcony railing pattern
+  g.fillRect(mx(-1.7), my(1.12), mx(1.7) - mx(-1.7), 8); g.fillRect(mx(-1.7), my(0.5), mx(1.7) - mx(-1.7), 8);
+  for (let x = -1.65; x < 1.7; x += 0.17) g.fillRect(mx(x), my(1.1), 5, my(0.5) - my(1.1));
+  g.filter = 'none'; g.globalCompositeOperation = 'multiply';
+  for (let px = 0; px < w; px++) { const x = px / w * CURT_W; const s = 0.74 + 0.26 * Math.sin(x * FOLD_K + 0.9) * (0.7 + 0.3 * Math.sin(x * 9)); const v = (s * 255) | 0; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(px, 0, 1, h); }
+});
+
+// ---------- materials ----------
+const M = {
+  floor: std({ map: floorTex, roughness: 0.22, transparent: true, opacity: 0.86 }),
+  wall: std({ color: 0xf2f0ec, roughness: 0.95, normalMap: await plasterN([3, 1.5]), normalScale: new THREE.Vector2(0.3, 0.3) }),
+  ceil: std({ color: 0xf7f6f3, roughness: 1 }),
+  tvWall: std({ map: tvWallTex, roughness: 0.3 }),
+  trim: std({ color: 0xf3f1ec, roughness: 0.6 }),
+  white: std({ color: 0xf2f1ee, roughness: 0.45 }),
+  whiteGloss: std({ color: 0xf1efe9, roughness: 0.16 }),
+  beigeGloss: std({ color: 0xe1d8c8, roughness: 0.18 }),
+  beigeMatte: std({ color: 0xddd3c2, roughness: 0.55 }),
+  body: std({ color: 0xc9c2b4, roughness: 0.7 }),
+  counter: std({ color: 0xc9c5bd, roughness: 0.4 }),
+  splash: std({ map: splashTex, roughness: 0.3 }),
+  blackGlass: std({ color: 0x0b0b0d, roughness: 0.08, metalness: 0.1 }),
+  black: std({ color: 0x1b1b1d, roughness: 0.45, metalness: 0.3 }),
+  steel: std({ color: 0xc4c6c8, roughness: 0.3, metalness: 1 }),
+  chrome: std({ color: 0xe6e6e6, roughness: 0.12, metalness: 1 }),
+  walnut: std({ map: woodTex, roughness: 0.45 }),
+  doorWood: std({ color: 0xcdbb9f, roughness: 0.6 }),
+  frost: std({ color: 0x9fb0bb, roughness: 0.5, metalness: 0.0 }),
+  sofa: std({ color: 0xbdb5a8, roughness: 1, normalMap: await fabricN([6, 3]) }),
+  greyFab: std({ color: 0x8f8f8b, roughness: 1, normalMap: await fabricN([4, 4]) }),
+  greyFab2: std({ color: 0xa9a8a3, roughness: 1, normalMap: await fabricN([3, 3]) }),
+  whiteFab: std({ color: 0xf0eeea, roughness: 1, normalMap: await fabricN([3, 6]) }),
+  mesh: std({ color: 0xf4f4f2, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+  curtain: std({ color: 0xd9d9d6, roughness: 1, emissive: 0xf4f8ff, emissiveMap: curtainTex, emissiveIntensity: 1.9, side: THREE.DoubleSide }),
+  led: std({ color: 0xffffff, emissive: 0xfff3e4, emissiveIntensity: 1.5, roughness: 1 }),
+  ledCool: std({ color: 0xffffff, emissive: 0xf4f8ff, emissiveIntensity: 1.3, roughness: 1 }),
+  screen: std({ color: 0x050506, roughness: 0.16, metalness: 0.0 }),
+  purifier: std({ color: 0xeeeeec, roughness: 0.5 }),
+};
+
+const add = (geo, mat, x, y, z, parent = scene, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m; };
+// axis-aligned box from min/max corners
+const bx = (x0, x1, y0, y1, z0, z1, mat, parent, cast) => add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, parent, cast);
+const rb = (w, h, d, r, mat, x, y, z, p) => add(new RoundedBoxGeometry(w, h, d, 5, r), mat, x, y, z, p);
+const cyl = (r0, r1, h, mat, x, y, z, p, seg = 24) => add(new THREE.CylinderGeometry(r0, r1, h, seg), mat, x, y, z, p);
+function tube(a, b, r, mat, p) { // thin rod between two points
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A);
+  const m = add(new THREE.CylinderGeometry(r, r, d.length(), 10), mat, ...A.clone().add(B).multiplyScalar(.5).toArray(), p);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return m;
+}
+const grp = (x, y, z, ry = 0) => { const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; scene.add(g); return g; };
+
+// ---------- floor: mirror + semi-transparent polished tile on top ----------
+const mirror = new Reflector(new THREE.PlaneGeometry(7.4, 8.2), { textureWidth: W, textureHeight: H_, color: 0x8f8f8f, clipBias: 0.003 });
+mirror.rotation.x = -Math.PI / 2; mirror.position.set(-0.1, 0, 0.5); scene.add(mirror);
+const floor = add(new THREE.PlaneGeometry(7.4, 8.2).rotateX(-Math.PI / 2), M.floor, -0.1, 0.002, 0.5, scene, false);
+
+// ---------- ceiling (tray ceiling over the living area) ----------
+bx(-3.8, 3.6, H + TRAY, H + TRAY + 0.1, ZW, ZK, M.ceil);
+bx(-3.8, -1.55, H, H + TRAY, ZW, 0.75, M.ceil); bx(1.55, 3.6, H, H + TRAY, ZW, 0.75, M.ceil);
+bx(-1.55, 1.55, H, H + TRAY, ZW, -3.05, M.ceil); bx(-3.8, 3.6, H, H + TRAY, 0.75, ZK, M.ceil);
+// living ceiling light (square LED panel) + kitchen pendant
+rb(0.78, 0.07, 0.78, 0.03, M.white, 0, H + TRAY - 0.035, -1.25);
+add(new THREE.PlaneGeometry(0.7, 0.7).rotateX(Math.PI / 2), M.led, 0, H + TRAY - 0.072, -1.25, scene, false);
+
+// ---------- walls ----------
+bx(X0 - 0.1, X1 + 0.1, 0, H + TRAY, ZW - 0.1, ZW, M.wall, scene, false);                      // window wall (hidden behind curtain)
+bx(X0 - 0.1, X0, 0, H + TRAY, ZW, 0.3, M.wall); bx(X0 - 0.1, X0, 0, H, 1.4, ZK, M.wall); bx(X0 - 0.1, X0, 2.08, H, 0.3, 1.4, M.wall); // left wall + hall opening
+bx(-3.7, X0, 0, H, 0.2, 0.3, M.wall); bx(-3.7, X0, 0, H, 1.4, 1.5, M.wall); bx(-3.8, -3.7, 0, H, 0.2, 1.5, M.doorWood); // hallway
+bx(X1, X1 + 0.1, 0, H + TRAY, ZW, 0.9, M.tvWall);                                             // TV wall (beige tile)
+bx(X1, X1 + 0.1, 0, H, 0.9, 2.95, M.wall); bx(X1, X1 + 0.1, 0, H, 3.85, ZK, M.wall); bx(X1, X1 + 0.1, 2.05, H, 2.95, 3.85, M.wall);
+bx(X0, X1, 0, H, ZK, ZK + 0.1, M.wall);                                                       // kitchen back wall
+// side room seen through the open door
+bx(X1 + 0.1, 3.6, 0, H, 2.5, 2.6, M.wall); bx(X1 + 0.1, 3.6, 0, H, 4.2, 4.3, M.wall); bx(3.5, 3.6, 0, H, 2.5, 4.3, M.wall);
+add(new THREE.PlaneGeometry(1.1, 1.3).rotateY(-Math.PI / 2), M.ledCool, 3.49, 1.35, 3.4, scene, false);
+for (const z of [2.95, 3.85]) bx(X1 - 0.01, X1 + 0.11, 0, 2.05, z - 0.04, z + 0.04, M.doorWood);
+bx(X1 - 0.01, X1 + 0.11, 2.05, 2.11, 2.91, 3.89, M.doorWood);
+for (const z of [0.3, 1.4]) bx(X0 - 0.11, X0 + 0.01, 0, 2.08, z - 0.04, z + 0.04, M.doorWood);
+bx(X0 - 0.11, X0 + 0.01, 2.08, 2.14, 0.26, 1.44, M.doorWood);
+// baseboards
+bx(X0, X0 + 0.012, 0, 0.07, ZW, 0.26, M.trim); bx(X0, X0 + 0.012, 0, 0.07, 1.44, 2.6, M.trim);
+// wall pad (intercom) + light switch
+rb(0.012, 0.2, 0.26, 0.005, M.black, X0 + 0.008, 1.42, 0.08); rb(0.012, 0.12, 0.08, 0.004, M.white, X0 + 0.008, 1.25, 1.62);
+
+// ---------- sheer curtains across the whole window wall ----------
+{ const g = new THREE.PlaneGeometry(CURT_W, CURT_H, 400, 10), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i) + CURT_W / 2; p.setZ(i, Math.sin(x * FOLD_K) * 0.028 * (0.7 + 0.3 * Math.sin(x * 9))); }
+  g.computeVertexNormals(); add(g, M.curtain, 0, CURT_H / 2 + 0.01, ZW + 0.2, scene, false); }
+
+// ---------- TV wall ----------
+rb(0.03, 0.95, 1.68, 0.006, M.black, X1 - 0.035, 1.22, -1.5);
+add(new THREE.PlaneGeometry(1.65, 0.92).rotateY(-Math.PI / 2), M.screen, X1 - 0.051, 1.225, -1.5, scene, false);
+rb(0.012, 0.085, 0.2, 0.004, M.white, X1 - 0.006, 0.6, -1.25);
+tube([X1 - 0.02, 0.74, -1.5], [X1 - 0.02, 0.63, -1.36], 0.004, M.black);
+// wall clock
+{ const c = grp(X1 - 0.02, 1.86, 0.35, -Math.PI / 2);
+  cyl(0.15, 0.15, 0.03, M.white, 0, 0, 0, c, 48).rotation.x = Math.PI / 2;
+  cyl(0.138, 0.138, 0.032, std({ color: 0xe9eef0, roughness: 0.4 }), 0, 0, 0.001, c, 48).rotation.x = Math.PI / 2;
+  bx(-0.004, 0.004, 0, 0.1, 0.018, 0.02, M.black, c, false); bx(0, 0.07, -0.003, 0.003, 0.018, 0.02, M.black, c, false); }
+
+// ---------- sofa (new: 3-seater fabric, on the left wall facing the TV) ----------
+{ const s = grp(-1.74, 0, -1.72, Math.PI / 2), L = 2.15;
+  rb(L, 0.2, 0.9, 0.05, M.sofa, 0, 0.21, 0, s);                                   // base
+  rb(L, 0.5, 0.2, 0.09, M.sofa, 0, 0.56, -0.35, s);                               // back frame
+  for (const x of [-L / 2 + 0.11, L / 2 - 0.11]) rb(0.22, 0.44, 0.9, 0.09, M.sofa, x, 0.42, 0, s); // arms
+  const sw = (L - 0.44) / 3;
+  for (let i = 0; i < 3; i++) { const x = -L / 2 + 0.22 + sw * (i + 0.5);
+    rb(sw - 0.012, 0.17, 0.68, 0.07, M.sofa, x, 0.385, 0.1, s);                   // seat cushions
+    const b = rb(sw - 0.02, 0.44, 0.2, 0.09, M.sofa, x, 0.66, -0.2, s); b.rotation.x = -0.2; } // back cushions
+  for (const [x, z] of [[-L / 2 + 0.08, -0.38], [L / 2 - 0.08, -0.38], [-L / 2 + 0.08, 0.38], [L / 2 - 0.08, 0.38]]) cyl(0.022, 0.016, 0.11, M.walnut, x, 0.055, z, s, 12);
+  const c1 = rb(0.42, 0.42, 0.14, 0.065, M.greyFab2, -0.72, 0.64, 0.02, s); c1.rotation.set(-0.25, 0.25, 0.08);
+  const c2 = rb(0.4, 0.4, 0.13, 0.06, M.whiteFab, 0.74, 0.63, 0.02, s); c2.rotation.set(-0.25, -0.3, -0.06); }
+
+// ---------- coffee table (beige top, wooden drawer body, splayed walnut legs) ----------
+{ const t = grp(0.38, 0, -1.6);
+  rb(0.62, 0.03, 1.22, 0.012, M.beigeMatte, 0, 0.405, 0, t);
+  rb(0.58, 0.13, 1.16, 0.01, M.walnut, 0, 0.325, 0, t);
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) tube([sx * 0.22, 0.26, sz * 0.48], [sx * 0.27, 0, sz * 0.55], 0.016, M.walnut, t); }
+
+// ---------- rocking armchair + ottoman (by the window) ----------
+{ const a = grp(-0.55, 0, -2.72, 0.55);
+  const seat = rb(0.66, 0.22, 0.66, 0.105, M.greyFab, 0, 0.37, 0.04, a); seat.rotation.x = -0.1;
+  const back = rb(0.72, 0.8, 0.24, 0.115, M.greyFab, 0, 0.74, -0.33, a); back.rotation.x = -0.32;
+  for (const x of [-0.39, 0.39]) rb(0.15, 0.34, 0.7, 0.07, M.greyFab, x, 0.47, 0.0, a);
+  for (const x of [-0.3, 0.3]) { const rail = add(new THREE.TorusGeometry(1.6, 0.016, 8, 40, 0.56), M.white, x, 1.615, 0.02, a); rail.rotation.set(0, Math.PI / 2, 0); rail.rotation.z = -Math.PI / 2 - 0.28;
+    tube([x, 0.05, -0.28], [x, 0.3, -0.24], 0.014, M.white, a); tube([x, 0.05, 0.3], [x, 0.3, 0.26], 0.014, M.white, a); }
+  const o = grp(0.12, 0, -2.2, 0.55);
+  rb(0.52, 0.12, 0.44, 0.055, M.greyFab2, 0, 0.4, 0, o);
+  for (const s of [-1, 1]) { tube([-0.22, 0, s * 0.18], [0.22, 0.34, s * 0.18], 0.011, M.white, o); tube([0.22, 0, s * 0.18], [-0.22, 0.34, s * 0.18], 0.011, M.white, o); } }
+
+// ---------- standing air conditioner (with white cover), window-left corner ----------
+{ const a = grp(-1.86, 0, -3.02, 0.5);
+  rb(0.36, 1.86, 0.33, 0.07, M.whiteFab, 0, 0.93, 0, a); }
+
+// ---------- air purifier + cordless vacuum station (left wall) ----------
+{ const p = grp(-1.86, 0, -0.33);
+  cyl(0.17, 0.185, 0.66, M.purifier, 0, 0.33, 0, p, 48);
+  cyl(0.168, 0.168, 0.012, M.black, 0, 0.664, 0, p, 48); cyl(0.09, 0.09, 0.014, std({ color: 0x1b1d1f, roughness: 0.2 }), 0, 0.668, 0, p, 32);
+  add(new THREE.TorusGeometry(0.165, 0.008, 8, 48), std({ color: 0xb9a8ff, emissive: 0x8a6dff, emissiveIntensity: 1.2 }), 0, 0.5, 0, p, false).rotation.x = Math.PI / 2;
+  const v = grp(-1.98, 0, 0.05);
+  rb(0.26, 0.03, 0.3, 0.012, M.beigeMatte, 0, 0.015, 0, v); rb(0.2, 0.98, 0.2, 0.05, M.beigeMatte, 0, 0.52, 0, v); rb(0.21, 0.06, 0.21, 0.02, M.black, 0, 1.03, 0, v);
+  tube([0.14, 0.08, 0], [0.14, 1.12, 0], 0.016, M.steel, v); rb(0.09, 0.2, 0.1, 0.03, M.white, 0.14, 1.12, 0, v); rb(0.07, 0.035, 0.24, 0.012, M.black, 0.15, 0.03, 0, v); }
+
+// ---------- baby bassinet (window-right) + changing table (TV wall) ----------
+{ const b = grp(1.52, 0, -2.85);
+  rb(0.95, 0.06, 0.55, 0.025, M.white, 0, 0.56, 0, b); rb(0.9, 0.05, 0.5, 0.02, M.whiteFab, 0, 0.6, 0, b);
+  for (const z of [-0.27, 0.27]) add(new THREE.PlaneGeometry(0.93, 0.28), M.mesh, 0, 0.73, z, b, false);
+  for (const x of [-0.47, 0.47]) add(new THREE.PlaneGeometry(0.54, 0.28).rotateY(Math.PI / 2), M.mesh, x, 0.73, 0, b, false);
+  for (const z of [-0.275, 0.275]) tube([-0.475, 0.875, z], [0.475, 0.875, z], 0.014, M.white, b);
+  for (const x of [-0.475, 0.475]) { tube([x, 0.875, -0.275], [x, 0.875, 0.275], 0.014, M.white, b); tube([x * 0.9, 0.56, 0], [x, 0.02, -0.3], 0.013, M.steel, b); tube([x * 0.9, 0.56, 0], [x, 0.02, 0.3], 0.013, M.steel, b); tube([x, 0.02, -0.3], [x, 0.02, 0.3], 0.013, M.steel, b); }
+  const c = grp(1.72, 0, 0.32);
+  rb(0.52, 0.05, 0.82, 0.02, M.white, 0, 0.88, 0, c); rb(0.46, 0.06, 0.74, 0.028, M.greyFab2, 0, 0.93, 0, c);
+  for (const x of [-0.24, 0.24]) { tube([x, 0.86, -0.3], [x, 0, 0.36], 0.013, M.white, c); tube([x, 0.86, 0.3], [x, 0, -0.36], 0.013, M.white, c); }
+  for (const z of [-0.36, 0.36]) tube([-0.24, 0.01, z], [0.24, 0.01, z], 0.013, M.white, c);
+  add(new THREE.TorusGeometry(0.26, 0.011, 8, 32, Math.PI), M.white, 0, 0.9, -0.2, c); }
+
+// ---------- kitchen cabinetry ----------
+// cabinet block with door fronts on one face; face: '-z' | '-x' | '+x'
+function cab(x0, x1, y0, y1, z0, z1, face, n, mat) {
+  bx(x0, x1, y0, y1, z0, z1, M.body); const gap = 0.004, t = 0.018;
+  for (let i = 0; i < n; i++) {
+    if (face === '-z') { const w = (x1 - x0) / n; bx(x0 + i * w + gap, x0 + (i + 1) * w - gap, y0 + gap, y1 - gap, z0 - t, z0, mat); }
+    else { const w = (z1 - z0) / n, xa = face === '-x' ? x0 - t : x1, xb = face === '-x' ? x0 : x1 + t; bx(xa, xb, y0 + gap, y1 - gap, z0 + i * w + gap, z0 + (i + 1) * w - gap, mat); }
+  }
+}
+// back run + side run + peninsula
+cab(-1.6, 0.6, 0.1, 0.86, 4.0, ZK, '-z', 4, M.beigeMatte); bx(-1.6, 0.6, 0, 0.1, 4.06, ZK, M.black);
+cab(-2.2, -1.6, 0.1, 0.86, 3.35, ZK, '+x', 2, M.beigeMatte);
+bx(-2.2, 0.62, 0.86, 0.89, 3.98, ZK, M.counter); bx(-2.2, -1.58, 0.86, 0.89, 3.35, 3.98, M.counter);
+bx(-2.2, 0.6, 0.89, 1.45, ZK - 0.012, ZK, M.splash, scene, false); bx(-2.2, -2.188, 0.89, 1.45, 3.35, ZK, M.splash, scene, false);
+cab(-1.6, 0.6, 1.45, 2.2, 4.26, ZK, '-z', 5, M.whiteGloss); cab(-2.2, -1.86, 1.45, 2.2, 3.0, 3.45, '+x', 1, M.beigeGloss); cab(-2.2, -1.86, 1.75, 2.2, 3.45, 4.26, '+x', 2, M.beigeGloss);
+bx(-2.2, 0.6, 2.2, H, 4.26, ZK, M.wall); bx(-2.2, -1.86, 2.2, H, 3.0, 4.26, M.wall);
+// sink, faucet, cooktop, hood
+bx(-0.75, -0.05, 0.885, 0.893, 4.1, 4.5, M.steel, scene, false); tube([-0.4, 0.89, 4.53], [-0.4, 1.15, 4.53], 0.012, M.chrome); tube([-0.4, 1.15, 4.53], [-0.4, 1.1, 4.36], 0.011, M.chrome);
+bx(-2.12, -1.68, 0.89, 0.897, 3.5, 4.1, M.blackGlass, scene, false);
+bx(-2.2, -1.75, 1.45, 1.75, 3.5, 4.2, M.steel); bx(-2.2, -1.7, 1.42, 1.45, 3.48, 4.22, M.steel);
+bx(-1.3, -0.3, 1.438, 1.45, 4.32, 4.36, M.ledCool, scene, false);
+// peninsula (with raised front panel toward the dining table)
+cab(-1.6, 0.1, 0.1, 0.9, 2.74, 3.35, '-z', 1, M.beigeMatte); bx(-2.2, -1.6, 0, 0.9, 2.74, 3.35, M.beigeMatte);
+bx(-2.2, 0.14, 0.9, 0.935, 2.7, 3.38, M.counter); bx(-1.6, 0.1, 0, 0.1, 2.76, 3.3, M.beigeMatte);
+// tall end unit + pillar on the left wall
+bx(-2.2, -1.62, 0.935, H, 2.74, 3.0, M.beigeGloss); bx(-2.2, -1.56, 0, H, 2.62, 2.74, M.wall);
+// utility door (frosted glass) on the back wall
+bx(0.86, 1.74, 0, 2.08, ZK - 0.03, ZK, M.doorWood); bx(0.94, 1.66, 0.1, 2.0, ZK - 0.04, ZK - 0.03, M.doorWood);
+bx(1.02, 1.58, 1.12, 1.92, ZK - 0.045, ZK - 0.04, M.frost, scene, false); bx(1.02, 1.58, 0.2, 1.02, ZK - 0.045, ZK - 0.04, M.frost, scene, false);
+tube([1.0, 1.02, ZK - 0.07], [0.9, 1.02, ZK - 0.07], 0.009, M.chrome);
+// built-in wall with refrigerator (right wall)
+cab(1.5, X1, 0.06, 1.95, 0.9, 1.25, '-x', 1, M.beigeGloss); cab(1.5, X1, 0.06, 1.95, 2.2, 2.9, '-x', 2, M.beigeGloss);
+cab(1.5, X1, 1.95, H, 0.9, 2.9, '-x', 4, M.beigeGloss); bx(1.52, X1, 0, 0.06, 0.9, 2.9, M.black);
+{ const fx = 1.44, z0 = 1.27, z1 = 2.18, zm = (z0 + z1) / 2, ym = 1.02, g = 0.005;
+  bx(fx + 0.02, X1, 0.02, 1.9, z0, z1, M.black);
+  bx(fx, fx + 0.02, ym + g, 1.9, z0 + g, zm - g, M.beigeGloss); bx(fx, fx + 0.02, ym + g, 1.9, zm + g, z1 - g, M.blackGlass);
+  bx(fx, fx + 0.02, 0.05, ym - g, z0 + g, zm - g, M.beigeGloss); bx(fx, fx + 0.02, 0.05, ym - g, zm + g, z1 - g, M.beigeGloss); }
+// food-waste bin / small white appliances on the floor (large ones only)
+rb(0.3, 0.6, 0.38, 0.03, M.white, 1.72, 0.3, 4.1); rb(0.24, 0.62, 0.36, 0.03, M.white, 0.24, 0.31, 2.55);
+
+// ---------- dining table + spindle chairs + pendant ----------
+{ const t = grp(-1.12, 0, 2.2);
+  rb(1.6, 0.025, 0.85, 0.01, M.white, 0, 0.745, 0, t); bx(-0.7, 0.7, 0.67, 0.73, -0.34, 0.34, M.walnut, t);
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const l = tube([sx * 0.66, 0.7, sz * 0.32], [sx * 0.72, 0, sz * 0.36], 0.026, M.walnut, t); l.scale.set(1, 1, 1); } }
+function chair(x, z, ry) { const c = grp(x, 0, z, ry);
+  rb(0.44, 0.035, 0.42, 0.015, M.walnut, 0, 0.45, 0, c);
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) tube([sx * 0.17, 0.44, sz * 0.16], [sx * 0.21, 0, sz * 0.2], 0.017, M.walnut, c);
+  for (const sx of [-1, 1]) tube([sx * 0.19, 0.46, -0.18], [sx * 0.2, 0.9, -0.25], 0.016, M.walnut, c);
+  for (let i = -2; i <= 2; i++) tube([i * 0.062, 0.46, -0.185], [i * 0.064, 0.88, -0.25], 0.008, M.walnut, c);
+  const top = rb(0.46, 0.07, 0.03, 0.012, M.walnut, 0, 0.91, -0.252, c); top.rotation.x = -0.14;
+  tube([-0.19, 0.2, 0.18], [0.19, 0.2, 0.18], 0.01, M.walnut, c); tube([-0.19, 0.22, -0.17], [-0.19, 0.22, 0.17], 0.01, M.walnut, c); tube([0.19, 0.22, -0.17], [0.19, 0.22, 0.17], 0.01, M.walnut, c); }
+chair(-1.55, 1.55, Math.PI + 0.08); chair(-0.75, 1.5, Math.PI - 0.12); chair(-0.1, 2.2, -Math.PI / 2);
+{ const px = -1.12, pz = 2.2, py = 1.72;
+  cyl(0.32, 0.26, 0.085, M.white, px, py, pz, scene, 64); add(new THREE.CircleGeometry(0.3, 64).rotateX(Math.PI / 2), M.led, px, py - 0.044, pz, scene, false);
+  cyl(0.09, 0.09, 0.025, M.white, px, H - 0.012, pz, scene, 32);
+  for (let i = 0; i < 3; i++) { const a = i * 2.094; tube([px + Math.cos(a) * 0.2, py + 0.04, pz + Math.sin(a) * 0.2], [px + Math.cos(a) * 0.05, H - 0.02, pz + Math.sin(a) * 0.05], 0.002, M.steel); } }
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xf2f6ff, 0xcfc9be, 0.42));
+RectAreaLightUniformsLib.init();
+const win = new THREE.RectAreaLight(0xf1f6ff, 3.6, 3.5, 2.1); win.position.set(0, 1.12, ZW + 0.26); win.lookAt(0, 0.9, 0); scene.add(win);
+const day = new THREE.DirectionalLight(0xfff6ea, 0.85); day.position.set(0.9, 3.4, -9); day.target.position.set(0, 0, -0.5);
+day.castShadow = true; day.shadow.mapSize.set(4096, 4096); Object.assign(day.shadow.camera, { left: -4, right: 4, top: 5, bottom: -5, near: 1, far: 20 });
+day.shadow.bias = -0.0003; day.shadow.normalBias = 0.02; day.shadow.radius = 9; scene.add(day, day.target);
+const l1 = new THREE.PointLight(0xfff0dc, 1.0, 7, 2); l1.position.set(0, H - 0.1, -1.25); scene.add(l1);
+const l2 = new THREE.PointLight(0xfff0dc, 1.3, 6, 2); l2.position.set(-1.12, 1.6, 2.2); l2.castShadow = true; l2.shadow.mapSize.set(1024, 1024); l2.shadow.radius = 6; l2.shadow.bias = -0.002; scene.add(l2);
+const l3 = new THREE.PointLight(0xf4f8ff, 0.9, 4, 2); l3.position.set(-0.8, 1.35, 4.2); scene.add(l3);
+const l4 = new THREE.PointLight(0xf4f8ff, 1.2, 4, 2); l4.position.set(3.0, 1.4, 3.4); scene.add(l4);
+
+// ---------- post-processing ----------
+const rt = new THREE.WebGLRenderTarget(W, H_, { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, rt);
+composer.addPass(new RenderPass(scene, camera));
+if (Q.get('ao') !== '0') { const gtao = new GTAOPass(scene, camera, W, H_); gtao.updateGtaoMaterial({ radius: 0.3, distanceExponent: 1.5, thickness: 1.2, scale: 1.15, samples: 16 }); composer.addPass(gtao); }
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H_), 0.12, 0.6, 1.3));
+composer.addPass(new OutputPass());
+
+// ---------- camera path ----------
+const camPath = new THREE.CatmullRomCurve3([
+  [0.45, 1.42, 2.1], [0.4, 1.4, 0.9], [0.2, 1.36, -0.3], [-0.55, 1.34, -0.9], [-0.72, 1.34, -1.75], [0.5, 1.38, -2.65], [1.15, 1.45, -3.0],
+].map(p => new THREE.Vector3(...p)), false, 'centripetal');
+const lookPath = new THREE.CatmullRomCurve3([
+  [-0.6, 0.95, -3.0], [-1.5, 0.8, -1.9], [-0.6, 1.05, -3.6], [1.6, 1.05, -2.6], [2.2, 1.1, -1.2], [1.2, 1.0, 1.6], [-0.9, 0.9, 1.6],
+].map(p => new THREE.Vector3(...p)), false, 'centripetal');
+const ease = t => t * t * (3 - 2 * t);
+window.renderAt = (t) => { const u = ease(t);
+  camera.position.copy(camPath.getPointAt(u)); camera.position.y += Math.sin(t * Math.PI * 7) * 0.005;
+  camera.lookAt(lookPath.getPointAt(u)); composer.render(); };
+if (LIVE) { // real-time on a GPU: drag to look around, or it auto-plays the tour
+  let auto = !Q.has('free'), t0 = performance.now(); const oc = new OrbitControls(camera, renderer.domElement);
+  camera.position.set(1.0, 1.42, 2.3); oc.target.set(0, 1, -1.2); oc.addEventListener('start', () => auto = false);
+  renderer.setAnimationLoop(() => { if (auto) window.renderAt(((performance.now() - t0) / 16000) % 1); else { oc.update(); composer.render(); } });
+} else window.renderAt(0);
+window.ready = true;
+</script></body></html>

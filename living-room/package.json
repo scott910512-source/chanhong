@@ -1,0 +1,10 @@
+{
+  "name": "living-room-tour",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes http-server -p 8080 -c-1 ."
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  }
+}
