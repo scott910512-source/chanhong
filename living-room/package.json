@@ -2,9 +2,15 @@
   "name": "living-room-tour",
   "private": true,
   "scripts": {
-    "start": "npx --yes http-server -p 8080 -c-1 ."
+    "start": "npx --yes http-server -p 8080 -c-1 .",
+    "stills": "node render.js stills 0,5.5,7.5,9.5,12,15 stills --gpu",
+    "render": "node render.js video 0 450 --gpu",
+    "encode": "ffmpeg -y -framerate 30 -i frames/f%04d.jpg -frames:v 450 -c:v libx264 -preset slow -pix_fmt yuv420p -crf 18 -r 30 -movflags +faststart ../living_room_tour_photoreal_v2.mp4"
   },
   "dependencies": {
     "three": "0.170.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.0"
   }
 }
